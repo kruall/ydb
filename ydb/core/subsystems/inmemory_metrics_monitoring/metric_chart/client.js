@@ -3,8 +3,9 @@ const numeric=v=>v===null||v===undefined?null:Number.isFinite(Number(v))?Number(
 const labelText=ls=>(ls||[]).map(l=>l.name+'='+l.value).join(', ');
 const key=line=>line.name+'|'+JSON.stringify([...line.labels].sort((a,b)=>a.name.localeCompare(b.name)));
 const color=(k,line)=>{const pool=(line.labels||[]).find(l=>l.name==='pool_id');if(pool&&/^\d+$/.test(pool.value))return palette[Number(pool.value)%palette.length];let h=0;for(const c of k)h=(h*31+c.charCodeAt(0))>>>0;return palette[h%palette.length];};
+const MaxQueryLength=2048;
 export function parseQuery(source) {
-  if(source.length>2048)throw Error('Query is limited to 2048 characters.');
+  if(source.length>MaxQueryLength)throw Error('Query is limited to 2048 characters.');
   let rest=source.trim();const metric=/^[A-Za-z_][A-Za-z0-9_.]*/.exec(rest);
   if(!metric||metric[0].length>256)throw Error('Expected a metric field name.');
   rest=rest.slice(metric[0].length).trim();const filters=[];
@@ -22,7 +23,15 @@ export function parseQuery(source) {
   }
   return {metric:metric[0],filters};
  }
-export function formatQuery(query){return query.metric+'{'+query.filters.map(f=>JSON.stringify(f.label)+f.op+JSON.stringify(f.value)).join(', ')+'}';}
+export function formatQuery(query){
+  const render=(label,value,separator)=>query.metric+'{'+query.filters.map(f=>label(f.label)+f.op+value(f.value)).join(separator)+'}';
+  const pretty=render(JSON.stringify,JSON.stringify,', ');
+  if(pretty.length<=MaxQueryLength)return pretty;
+  // Long selectors must fit the parser's limit after formatting. Escape only
+  // what JSON string syntax requires; the outer URL query array is encoded separately.
+  const quote=value=>'"'+value.replace(/["\\\u0000-\u001f]/g,c=>JSON.stringify(c).slice(1,-1))+'"';
+  return render(label=>/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(label)?label:quote(label),quote,',');
+}
  function globMatch(value,pattern){
   return pattern.split('|').some(part=>{let i=0,j=0,star=-1,retry=0;
    // A pattern star is a wildcard even when the current value character is '*'.
